@@ -41,7 +41,7 @@
     color: #4a5568; margin: 14px 0 6px;
   }
   label:first-child { margin-top: 0; }
-  input[type="text"], select, textarea {
+  input[type="text"], input[type="email"], input[type="tel"], select, textarea {
     width: 100%; padding: 10px 12px; border: 1px solid #cbd5e0;
     border-radius: 8px; font-size: 14px; font-family: inherit;
   }
@@ -96,7 +96,7 @@
   .type-tag.lost { background: #dd6b20; }
   .lookup-section {
     background: white; border-radius: 10px; padding: 20px;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-top: 24px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-top: 16px;
   }
   .lookup-section h2 { font-size: 15px; margin: 0 0 12px; }
   .lookup-row { display: flex; gap: 8px; }
@@ -119,6 +119,21 @@
   #loadingSpinner { text-align: center; color: #718096; font-size: 13px; padding: 12px; display: none; }
   .hint { color: #718096; font-size: 13px; }
   .err { color: #c53030; font-size: 13px; }
+    /* 驗證卡片專屬樣式 */
+  .verify-card {
+    background: white; border-radius: 10px; padding: 24px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 16px;
+    text-align: center;
+  }
+  .verify-card h2 { font-size: 18px; margin-bottom: 8px; color: #2b6cb0; }
+  .verify-card p { font-size: 13px; color: #718096; margin-bottom: 16px; line-height: 1.5; }
+  .verify-btn {
+    width: 100%; padding: 12px; margin-top: 14px; border: none;
+    border-radius: 8px; font-size: 14px; font-weight: bold; color: white;
+    background: #3182ce; cursor: pointer;
+  }
+  .verify-btn:hover { background: #2b6cb0; }
+  .verify-btn:disabled { background: #cbd5e0; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -127,13 +142,51 @@
   <h1>校園失物招領</h1>
   <p class="subtitle">用 AI 圖像比對，幫你更快找回遺失物</p>
 
-  <div class="tabs">
+<div class="tabs" id="mainTabs" style="display:none;">
     <a class="tab active found" id="tabFound" href="/pick">我撿到東西</a>
     <a class="tab lost" id="tabLost" href="/lost">我遺失東西</a>
     <a class="tab browse" id="tabBrowse" href="/browse">瀏覽招領清單</a>
   </div>
 
-  <div class="card" id="formCard">
+  <div class="lookup-section" id="lookupSection" style="display:none; margin-top:0; margin-bottom:16px;">
+    <h2>查詢我的通報狀態 / 配對結果</h2>
+    <div class="lookup-row">
+      <input type="text" id="lookupIdInput" placeholder="貼上你通報時拿到的編號">
+      <button type="button" onclick="lookupItem()">查詢</button>
+    </div>
+    <div id="lookupResult"></div>
+  </div>
+
+  <div class="verify-card" id="verifyCard" style="display:none;">
+    <h2>🔒 首次使用身分驗證</h2>
+    <p>為了維護校園失物招領的安全與防範惡意通報，請輸入您的常用信箱進行一次性驗證。</p>
+    
+    <div id="stepSendOtp">
+      <label style="text-align: left;">常用信箱 (必填)</label>
+      <input type="email" id="verifyEmailInput" placeholder="請輸入學校信箱或常用信箱" style="margin-bottom: 10px;">
+      
+      <label style="text-align: left;">聯絡電話 (選填)</label>
+      <input type="tel" id="verifyPhoneInput" placeholder="請輸入聯絡電話" maxlength="20">
+
+      <p style="color: #e53e3e; font-size: 12px; margin: 10px 0 0; text-align: left;">
+        ⚠️️ 提示：若送出後未收到驗證碼，請檢查「垃圾郵件」或「垃圾信箱」夾。
+      </p>
+      
+      <button type="button" class="verify-btn" onclick="sendOtpCode()">發送驗證碼到信箱</button>
+    </div>
+
+    <div id="stepVerifyOtp" style="display:none;">
+      <p style="color: #38a169; font-weight: bold;">驗證碼已寄出，請至您的信箱收取 6 位數驗證碼。</p>
+      <p style="color: #e53e3e; font-size: 12px; margin-top: 0; margin-bottom: 12px;">（若遲未收到，請務必至垃圾郵件匣查看）</p>
+      <label style="text-align: left;">輸入 6 位數驗證碼</label>
+      <input type="text" id="otpCodeInput" placeholder="例如：123456" maxlength="6" style="text-align: center; font-size: 18px; letter-spacing: 4px;">
+      
+      <button type="button" class="verify-btn" style="background: #38a169;" onclick="verifyOtpCode()">確認驗證</button>
+      <button type="button" class="verify-btn" style="background: #718096; margin-top: 8px;" onclick="resetVerifyStep()">重新填寫信箱</button>
+    </div>
+  </div>
+
+  <div class="card" id="formCard" style="display:none;">
     <form id="itemForm">
       <label>物品照片（沒有照片也可以送出，系統會改用文字描述比對）</label>
       <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp,image/gif">
@@ -150,18 +203,16 @@
         <option value="鑰匙">鑰匙</option>
         <option value="其他">其他</option>
       </select>
-      <label>聯絡學號</label>
-      <input type="text" id="studentIdInput" placeholder="請輸入學號，以便後續聯繫" required maxlength="20">
-      <label id="locationLabel">拾獲地點</label>
+      <label id="locationLabel">拾獲地點(必填)</label>
       <input type="text" id="locationInput" placeholder="例如：圖書館三樓、宿舍交誼廳" required maxlength="200">
       
       <div id="custodianGroup">
-        <label>領取地點 / 目前保管處</label>
+        <label>領取地點 / 目前保管處(必填)</label>
         <input type="text" id="custodianInput" placeholder="例如：學務處生輔組、圖書館櫃台" maxlength="100">
       </div>
 
       <label>物品描述（顏色、品牌、特徵等）</label>
-      <textarea id="descriptionInput" placeholder="例如：黑色水壺，有一個小熊貼紙" maxlength="1000"></textarea>
+      <textarea id="descriptionInput" placeholder="例如：黑色水壺，有一個小熊貼紙" maxlength="1000" required></textarea>
 
       <button type="submit" class="submit-btn found" id="submitBtn">送出拾獲通報</button>
     </form>
@@ -190,19 +241,19 @@
 
   <div id="loadingSpinner">處理中，請稍候…</div>
   <div class="result-box" id="resultBox"></div>
-
-  <div class="lookup-section" id="lookupSection">
-    <h2>查詢我的通報狀態 / 配對結果</h2>
-    <div class="lookup-row">
-      <input type="text" id="lookupIdInput" placeholder="貼上你通報時拿到的編號">
-      <button type="button" onclick="lookupItem()">查詢</button>
-    </div>
-    <div id="lookupResult"></div>
-  </div>
   
 </div>
 
 <script >
+  function safeUrl(url) {
+    if (!url) return "";
+    try {
+      const u = new URL(url, window.location.origin);
+      return ["http:", "https:"].includes(u.protocol) ? u.href : "";
+    } catch {
+      return "";
+    }
+  }
   // 與 API 同源時留空
   const API_BASE = "";
   const PATH_TO_TAB = { "/pick": "found", "/lost": "lost", "/browse": "browse" };
@@ -211,17 +262,21 @@
 
 // 👉 新增這段：宣告變數並初始化 LIFF
   let currentLineUserId = "";
+  let currentLineName = "";
   
   async function initLIFF() {
     try {
-      // ⚠️ 務必替換為你在 LINE Developers 後台建立的真實 LIFF ID
       await liff.init({ liffId: "2011712057-gfmn21Y3" }); 
       
       if (liff.isLoggedIn()) {
         const profile = await liff.getProfile();
         currentLineUserId = profile.userId;
+        currentLineName = profile.displayName;
+        
+        // 👉 抓完 LINE 之後，立刻檢查是否通過驗證
+        checkUserVerificationStatus();
       } else {
-        liff.login(); // 若未登入則自動導向 LINE 登入畫面
+        liff.login(); 
       }
     } catch (err) {
       console.error("LIFF 初始化失敗：", err);
@@ -229,15 +284,105 @@
   }
   initLIFF();
 
-  function safeUrl(url) {
-    if (!url || typeof url !== "string") return "";
+  // 👉 檢查後端記錄，看此 LINE ID 是否驗證過
+  async function checkUserVerificationStatus() {
     try {
-      const u = new URL(url, window.location.origin);
-      if (u.protocol === "http:" || u.protocol === "https:") return u.href;
-    } catch (_) {}
-    return "";
+      const res = await fetch(`${API_BASE}/auth/status/${currentLineUserId}`);
+      const data = await res.json();
+      
+      const verifyCard = document.getElementById("verifyCard");
+      const formCard = document.getElementById("formCard");
+      const mainTabs = document.getElementById("mainTabs");
+      const lookupSection = document.getElementById("lookupSection");
+
+      if (data.is_verified) {
+        // ✅ 已驗證：隱藏驗證卡片，顯示分頁列，並依照目前分頁切換顯示
+        verifyCard.style.display = "none";
+        mainTabs.style.display = "flex";
+        switchTab(pathToType(), false); // 根據網址正常載入對應分頁
+      } else {
+        // 🔒 未驗證：只顯示驗證卡片，底下所有的表單、分頁、查詢區塊全部強制隱藏
+        verifyCard.style.display = "block";
+        formCard.style.display = "none";
+        mainTabs.style.display = "none";
+        if (lookupSection) lookupSection.style.display = "none";
+      }
+    } catch (e) {
+      console.error("檢查驗證狀態失敗", e);
+    }
   }
 
+  // 👉 點擊發送驗證碼
+  async function sendOtpCode() {
+    const email = document.getElementById("verifyEmailInput").value.trim();
+    const phone = document.getElementById("verifyPhoneInput").value.trim();
+    
+    if (!email || !email.includes("@")) {
+      alert("請輸入有效的電子信箱");
+      return;
+    }
+
+    const btn = event.target;
+    btn.disabled = true;
+    btn.textContent = "發送中，請稍候…";
+
+    try {
+      const formData = new FormData();
+      formData.append("line_user_id", currentLineUserId);
+      formData.append("line_display_name", currentLineName);
+      formData.append("email", email);
+      formData.append("phone", phone);
+
+      const res = await fetch(`${API_BASE}/auth/send-otp`, { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "發送失敗");
+
+      alert("驗證碼已成功寄出！");
+      // 切換顯示輸入驗證碼的畫面
+      document.getElementById("stepSendOtp").style.display = "none";
+      document.getElementById("stepVerifyOtp").style.display = "block";
+    } catch (err) {
+      alert("發送失敗：" + err.message);
+      btn.disabled = false;
+      btn.textContent = "發送驗證碼到信箱";
+    }
+  }
+
+  // 👉 點擊核對驗證碼
+  async function verifyOtpCode() {
+    const otpCode = document.getElementById("otpCodeInput").value.trim();
+    if (otpCode.length !== 6) {
+      alert("請輸入完整的 6 位數驗證碼");
+      return;
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append("line_user_id", currentLineUserId);
+      formData.append("otp_code", otpCode);
+
+      const res = await fetch(`${API_BASE}/auth/verify-otp`, { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "驗證失敗");
+
+      alert("🎉 身分驗證成功！歡迎使用失物招領系統");
+      // 驗證成功，重新整理狀態解鎖介面
+      checkUserVerificationStatus();
+    } catch (err) {
+      alert("驗證失敗：" + err.message);
+    }
+  }
+
+  // 👉 重設步驟
+  function resetVerifyStep() {
+    document.getElementById("stepSendOtp").style.display = "block";
+    document.getElementById("stepVerifyOtp").style.display = "none";
+    const btn = document.querySelector("#stepSendOtp button");
+    if(btn) {
+      btn.disabled = false;
+      btn.textContent = "發送驗證碼到信箱";
+    }
+  }
   function parseError(data, fallback) {
     if (!data) return fallback;
     const d = data.detail ?? data.error ?? data.message;
@@ -259,6 +404,7 @@
 
     const formCard = document.getElementById("formCard");
     const browseCard = document.getElementById("browseCard");
+    const lookupSection = document.getElementById("lookupSection"); 
     const submitBtn = document.getElementById("submitBtn");
     const locationLabel = document.getElementById("locationLabel");
     const title = document.querySelector("h1");
@@ -267,12 +413,14 @@
     if (type === "browse") {
       formCard.style.display = "none";
       browseCard.style.display = "block";
+      if (lookupSection) lookupSection.style.display = "block";
       if (title) title.textContent = "瀏覽招領清單";
       if (subtitle) subtitle.textContent = "查看已公開的拾獲與遺失通報";
       loadPublicItems();
     } else {
       formCard.style.display = "block";
       browseCard.style.display = "none";
+      if (lookupSection) lookupSection.style.display = "none";
       if (type === "found") {
         submitBtn.textContent = "送出拾獲通報";
         submitBtn.className = "submit-btn found";
@@ -287,7 +435,9 @@
         if (subtitle) subtitle.textContent = "通報遺失物品，用 AI 協助找相似拾獲物";
       }
       const custGroup = document.getElementById("custodianGroup");
-if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
+      const custInput = document.getElementById("custodianInput");
+      if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
+      if (custInput) custInput.required = (type === "found");
     }
     document.getElementById("resultBox").style.display = "none";
 
@@ -332,11 +482,27 @@ if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
 
     const photoFile = document.getElementById("photoInput").files[0];
     const category = document.getElementById("categoryInput").value;
-    const location = document.getElementById("locationInput").value;
-    const description = document.getElementById("descriptionInput").value;
+    const location = document.getElementById("locationInput").value.trim();
+    const custodian = document.getElementById("custodianInput").value.trim();
+    const description = document.getElementById("descriptionInput").value.trim();
 
-    if (!photoFile && !description.trim()) {
-      if (!confirm("沒有照片也沒有描述，AI 比對準確度會較低。仍要送出嗎？")) return;
+    if (!location) {
+      alert(currentType === "found" ? "請填寫拾獲地點！" : "請填寫遺失地點！");
+      document.getElementById("locationInput").focus();
+      return;
+    }
+
+    // 👉 拾獲模式下，嚴格檢查保管處
+    if (currentType === "found" && !custodian) {
+      alert("請填寫領取地點 / 目前保管處，以便失主前往領取！");
+      document.getElementById("custodianInput").focus();
+      return;
+    }
+
+    if (!description.trim()) {
+      alert("請填寫物品描述！詳細的描述能大幅提升 AI 比對的精確度。");
+      document.getElementById("descriptionInput").focus();
+      return;
     }
 
     const submitBtn = document.getElementById("submitBtn");
@@ -345,18 +511,18 @@ if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
     document.getElementById("resultBox").style.display = "none";
 
     const formData = new FormData();
-    const studentId = document.getElementById("studentIdInput").value;
     if (photoFile) formData.append("file", photoFile);
     formData.append("type", currentType);
     formData.append("category", category);
     formData.append("location", location);
     formData.append("description", description);
-    formData.append("student_id", studentId);
+    formData.append("student_id", "");
     formData.append("custodian", document.getElementById("custodianInput").value);
 
     // 👉 新增這段：如果有成功抓到 ID，就跟著表單一起送給後端
     if (currentLineUserId) {
       formData.append("line_user_id", currentLineUserId);
+      formData.append("line_display_name", currentLineName);
     }
 
     try {
@@ -553,14 +719,6 @@ if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
     wrap.appendChild(custInfo);
   }
 
-  // 如果狀態是比對中 (open)，產生結案按鈕
-  // 顯示保管處資訊
-      if (item.type === "found" && item.custodian && item.custodian !== "未提供") {
-        const custInfo = document.createElement("p");
-        custInfo.style.cssText = "color:#2f855a; font-weight:bold; margin:6px 0;";
-        custInfo.textContent = `📍 領取地點：${item.custodian}`;
-        wrap.appendChild(custInfo);
-      }
 
       // 👉 修改原本的主按鈕，變成「單方結案」
       if (item.status === "open") {
@@ -581,7 +739,7 @@ if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
         wrap.appendChild(closeBtn);
       } 
 
-      // 將資料塞進網頁
+      // 將通報資料卡片放進畫面（只執行一次）
       resultEl.appendChild(wrap);
 
       // 執行 AI 相似度配對查詢
@@ -639,40 +797,7 @@ if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
         }
       }
     // ... 下面接著原本的 matchRes 配對查詢 ...
-      resultEl.appendChild(wrap);
 
-      if (item.status === "open") {
-        const matchRes = await fetch(`${API_BASE}/items/${encodeURIComponent(itemId)}/matches`);
-        const matchData = await matchRes.json().catch(() => ({}));
-        if (!matchRes.ok) throw new Error(parseError(matchData, "配對查詢失敗"));
-        const matches = matchData.matches || [];
-
-        if (matches.length > 0) {
-          const h = document.createElement("p");
-          h.style.cssText = "font-size:13px;font-weight:bold;margin-top:12px;";
-          h.textContent = `系統為您比對出 ${matches.length} 筆可能相符的物品：`;
-          resultEl.appendChild(h);
-
-          for (const m of matches) {
-            const sim = document.createElement("span");
-            sim.className = "match-similarity";
-            sim.textContent = `相似度 ${(m.similarity * 100).toFixed(1)}%`;
-            appendItemCard(resultEl, m, sim);
-          }
-        } else {
-          const p = document.createElement("p");
-          p.className = "hint";
-          p.style.marginTop = "8px";
-          p.textContent = "目前尚未找到相似的物品，系統會持續自動比對新上傳的資料。";
-          resultEl.appendChild(p);
-        }
-      } else if (item.status === "pending") {
-        const p = document.createElement("p");
-        p.className = "hint";
-        p.style.marginTop = "8px";
-        p.textContent = "管理者審核通過後，系統將會為您進行 AI 圖像配對。";
-        resultEl.appendChild(p);
-      }
     } catch (err) {
       resultEl.replaceChildren();
       const p = document.createElement("p");
@@ -681,6 +806,7 @@ if (custGroup) custGroup.style.display = type === "found" ? "block" : "none";
       resultEl.appendChild(p);
     }
   }
+
 </script>
 
 </body>

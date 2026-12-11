@@ -3,6 +3,10 @@
 網頁 API 與 LINE Bot 都走這裡。
 """
 from __future__ import annotations
+import smtplib
+from email.mime.text import MIMEText
+from datetime import datetime, timedelta
+import random
 
 import json
 import os
@@ -82,7 +86,10 @@ def row_to_item(r) -> dict:
         "created_at": r[7].isoformat() if r[7] else None,
         "line_user_id": r[8] if len(r) > 8 and r[8] else "網頁通報/無ID",
         "student_id": r[9] if len(r) > 9 and r[9] else "未提供",
-        "custodian": r[10] if len(r) > 10 and r[10] else "未提供"
+        "custodian": r[10] if len(r) > 10 and r[10] else "未提供",
+        "line_display_name": r[11] if len(r) > 11 and r[11] else "未提供",
+        "email": r[12] if len(r) > 12 and r[12] else "未提供",
+        "user_phone": r[13] if len(r) > 13 and r[13] else "未提供",
     }
 
 
@@ -162,6 +169,7 @@ def create_item_record(
     line_user_id: Optional[str] = None,
     student_id: str = "", # 👉 新增這行
     custodian: str = "",
+    line_display_name: str = None,
 ) -> dict:
     item_type = item_type.strip().lower()
     category = category.strip()
@@ -191,9 +199,9 @@ def create_item_record(
             cur.execute(
                 """
                 INSERT INTO items
-                    (id, type, image_url, embedding, category, location, description, status, source, line_user_id, student_id, custodian)
+                    (id, type, image_url, embedding, category, location, description, status, source, line_user_id, student_id, custodian, line_display_name)
                 VALUES
-                    (%s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s)
+                    (%s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s, %s)
                 """,
                 (
                     item_id,
@@ -206,7 +214,8 @@ def create_item_record(
                     source,
                     line_user_id,
                     student_id,
-                    custodian
+                    custodian,
+                    line_display_name
                 ),
             )
         except pymysql.err.OperationalError as e:
@@ -241,7 +250,7 @@ def get_item_by_id(item_id: str) -> Optional[dict]:
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT id, type, image_url, category, location, description, status, created_at, line_user_id, student_id, custodian
+            SELECT id, type, image_url, category, location, description, status, created_at, line_user_id, student_id, custodian, line_display_name
             FROM items WHERE id = %s
             """,
             (item_id,),
@@ -259,22 +268,26 @@ def list_items(
     filters = ["1=1"]
     params: list = []
     if status:
-        filters.append("status = %s")
+        filters.append("i.status = %s")
         params.append(status)
     if item_type:
-        filters.append("type = %s")
+        filters.append("i.type = %s")
         params.append(item_type)
     if category:
-        filters.append("category = %s")
+        filters.append("i.category = %s")
         params.append(category)
     where = " AND ".join(filters)
     with db_cursor() as cur:
         cur.execute(
             f"""
-            SELECT id, type, image_url, category, location, description, status, created_at, line_user_id, student_id, custodian
-            FROM items
+            SELECT 
+                i.id, i.type, i.image_url, i.category, i.location, i.description, 
+                i.status, i.created_at, i.line_user_id, i.student_id, i.custodian, 
+                i.line_display_name, u.email, u.phone
+            FROM items i
+            LEFT JOIN users u ON i.line_user_id = u.line_user_id
             WHERE {where}
-            ORDER BY created_at DESC
+            ORDER BY i.created_at DESC
             """,
             params,
         )
@@ -436,3 +449,87 @@ def get_line_user_id(item_id: str) -> Optional[str]:
             return row[0] if row else None
         except Exception:
             return None
+
+
+def get_user_status(line_user_id: str) -> dict:
+    """檢查使用者是否存在以及是否已通過驗證"""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT line_user_id, email, phone, is_verified FROM users WHERE line_user_id = %s",
+            (line_user_id,)
+        )
+        row = cur.fetchone()
+    if not row:
+        return {"exists": False, "is_verified": False}
+    return {
+        "exists": True,
+        "email": row[1],
+        "phone": row[2],
+        "is_verified": bool(row[3])
+    }
+
+
+def send_otp_email(line_user_id: str, line_display_name: str, email: str, phone: str):
+    """產生 6 位數 OTP 並透過 Gmail 寄送"""
+    otp_code = "".join(random.choices("0123456789", k=6))
+    expires_at = datetime.now() + timedelta(minutes=10) # 10分鐘後過期
+
+    with db_cursor() as cur:
+        # 如果使用者已存在就更新，否則新增
+        cur.execute(
+            """
+            INSERT INTO users (line_user_id, line_display_name, email, phone, is_verified, otp_code, otp_expires_at)
+            VALUES (%s, %s, %s, %s, FALSE, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                line_display_name = VALUES(line_display_name),
+                email = VALUES(email),
+                phone = VALUES(phone),
+                otp_code = VALUES(otp_code),
+                otp_expires_at = VALUES(otp_expires_at)
+            """,
+            (line_user_id, line_display_name, email, phone, otp_code, expires_at)
+        )
+
+    # 寄信邏輯
+    smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    sender = os.getenv("SMTP_SENDER")
+    password = os.getenv("SMTP_PASSWORD")
+
+    if not sender or not password:
+        raise ValueError("伺服器未設定 Gmail 寄信帳號 (SMTP_SENDER / SMTP_PASSWORD)")
+
+    msg_content = f"【校園失物招領系統】\n\n您的驗證碼為：{otp_code}\n\n此驗證碼有效時間為 10 分鐘，請勿提供給其他人。"
+    msg = MIMEText(msg_content, "plain", "utf-8")
+    msg["Subject"] = "校園失物招領系統 - 驗證碼信件"
+    msg["From"] = sender
+    msg["To"] = email
+
+    try:
+        with smtplib.SMTP(smtp_server, smtp_port) as server:
+            server.starttls()
+            server.login(sender, password)
+            server.sendmail(sender, [email], msg.as_string())
+    except Exception as e:
+        raise RuntimeError(f"驗證信發送失敗: {e}")
+
+
+def verify_otp_code(line_user_id: str, otp_code: str) -> bool:
+    """核對驗證碼"""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT otp_code, otp_expires_at FROM users WHERE line_user_id = %s",
+            (line_user_id,)
+        )
+        row = cur.fetchone()
+        if not row:
+            return False
+        db_code, expires_at = row[0], row[1]
+        
+        if db_code == otp_code and datetime.now() <= expires_at:
+            cur.execute(
+                "UPDATE users SET is_verified = TRUE WHERE line_user_id = %s",
+                (line_user_id,)
+            )
+            return True
+    return False

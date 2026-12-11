@@ -155,7 +155,16 @@
 
 <h1>校園失物招領 - 後台管理 <span id="pendingBadge"></span></h1>
 
-<div class="auth-bar">
+<div id="loggedInBadge" style="display:none; align-items:center; gap:10px; margin-bottom:12px;">
+  <span style="font-size:13px; color:#2f855a; font-weight:bold; background:#f0fff4; padding:6px 12px; border-radius:12px; border:1px solid #c6f6d5;">
+    🔒 管理員身分已驗證
+  </span>
+  <button type="button" onclick="logoutAdmin()" style="background:#e53e3e; color:white; border:none; padding:6px 14px; border-radius:6px; font-size:13px; cursor:pointer; font-weight:bold;">
+    登出後台
+  </button>
+</div>
+
+<div class="auth-bar" id="authSection">
   <label for="adminKeyInput">管理金鑰</label>
   <input type="password" id="adminKeyInput" placeholder="對應 .env 的 ADMIN_API_KEY" autocomplete="off">
   <button type="button" onclick="saveAdminKey()">儲存並載入</button>
@@ -207,8 +216,8 @@
       <th>分類</th>
       <th>地點</th>
       <th>描述</th>
-      <th>通報人</th>
-      <th>學號</th>
+      <th>LINE暱稱</th>
+      <th>聯絡資訊</th>
       <th>保管處</th>
       <th>狀態</th>
       <th>建立時間</th>
@@ -236,6 +245,9 @@
   let rawItemsList = [];
   let itemsCache = {};
 
+  // 切換金鑰列與已登入標籤的顯示狀態
+  // 👉 金鑰只存在記憶體變數中，F12 的 Elements 或 Application 看不到
+  let inMemoryAdminKey = "";
   function safeUrl(url) {
     if (!url || typeof url !== "string") return "";
     try {
@@ -245,27 +257,44 @@
     return "";
   }
 
+  function setAuthUI(isLoggedIn) {
+    const authSection = document.getElementById("authSection");
+    const loggedInBadge = document.getElementById("loggedInBadge");
+    if (authSection) authSection.style.display = isLoggedIn ? "none" : "flex";
+    if (loggedInBadge) loggedInBadge.style.display = isLoggedIn ? "flex" : "none";
+  }
+
+  // 👉 點擊「登出後台」
+  function logoutAdmin() {
+    inMemoryAdminKey = "";
+    document.getElementById("adminKeyInput").value = "";
+    document.getElementById("itemsTable").style.display = "none";
+    document.getElementById("loading").style.display = "block";
+    document.getElementById("loading").textContent = "請先輸入管理金鑰…";
+    setAuthUI(false);
+  }
+
   function getAdminKey() {
-    return localStorage.getItem(KEY_STORAGE) || "";
+    return inMemoryAdminKey;
   }
 
   function saveAdminKey() {
-    const key = document.getElementById("adminKeyInput").value.trim();
+    const inputEl = document.getElementById("adminKeyInput");
+    const key = inputEl.value.trim();
     if (!key) {
       alert("請輸入管理金鑰");
       return;
     }
-    localStorage.setItem(KEY_STORAGE, key);
+    // 存入記憶體
+    inMemoryAdminKey = key;
+    // 立即將 DOM 上的輸入框內容清空，避免按 F12 檢視 HTML 元素洩漏金鑰
+    inputEl.value = "";
     loadItems();
   }
 
   function clearAdminKey() {
-    localStorage.removeItem(KEY_STORAGE);
-    document.getElementById("adminKeyInput").value = "";
-    document.getElementById("loading").textContent = "請先設定管理金鑰…";
-    document.getElementById("itemsTable").style.display = "none";
+    logoutAdmin();
   }
-
   function adminHeaders(extra = {}) {
     const key = getAdminKey();
     return { "X-Admin-Key": key, ...extra };
@@ -283,10 +312,14 @@
     return data;
   }
 
+  // 整合後的單一 loadItems 函式
   async function loadItems() {
-    if (!getAdminKey()) {
-      document.getElementById("loading").textContent = "請先設定管理金鑰…";
+    const key = getAdminKey();
+    if (!key) {
+      document.getElementById("loading").textContent = "請先輸入管理金鑰…";
+      document.getElementById("loading").style.display = "block";
       document.getElementById("itemsTable").style.display = "none";
+      setAuthUI(false);
       return;
     }
 
@@ -306,6 +339,10 @@
 
     try {
       const data = await adminFetch(`${API_BASE}/admin/items?${params}`);
+      
+      // 驗證成功：隱藏金鑰列，顯示「已驗證」與「登出後台」紅鍵
+      setAuthUI(true);
+
       rawItemsList = data.items || [];
       itemsCache = {};
       for (const item of rawItemsList) itemsCache[item.id] = item;
@@ -315,6 +352,9 @@
       tableEl.style.display = "table";
     } catch (err) {
       loadingEl.textContent = "載入失敗：" + err.message;
+      setAuthUI(false);
+      inMemoryAdminKey = "";
+      alert(err.message);
     }
   }
 
@@ -337,7 +377,7 @@
     if (items.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 8;
+      td.colSpan = 11; // 修正跨欄數為 11
       td.style.textAlign = "center";
       td.style.color = "#888";
       td.textContent = "目前沒有符合條件的物品";
@@ -381,14 +421,36 @@
     tag.textContent = typeLabel;
     typeTd.appendChild(tag);
 
+    const contactTd = document.createElement("td");
+    const contactSelect = document.createElement("select");
+    contactSelect.style.cssText = "padding:4px 8px; font-size:12px; border-radius:6px; border:1px solid #cbd5e0; background:#f7fafc; cursor:pointer;";
+
+    // 第一個預設選項
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = "🔽 查看聯絡方式";
+    contactSelect.appendChild(defaultOpt);
+
+    // 信箱選項
+    const emailOpt = document.createElement("option");
+    emailOpt.textContent = `📧 ${item.email || "未提供"}`;
+    contactSelect.appendChild(emailOpt);
+
+    // 電話選項
+    const phoneOpt = document.createElement("option");
+    phoneOpt.textContent = `📞 ${item.user_phone || "未提供"}`;
+    contactSelect.appendChild(phoneOpt);
+
+    contactTd.appendChild(contactSelect);
+
     const cells = [
       photoTd,
       typeTd,
       textCell(item.category || "-"),
       textCell(item.location || "-"),
       textCell(item.description || "-"),
-      textCell(item.line_user_id || "-"),
-      textCell(item.student_id || "-"),
+      textCell(item.line_display_name || "未提供"), 
+      contactTd, // 👉 替換為剛建立的下拉式選單
       textCell(item.custodian || "-"),
     ];
 
@@ -624,9 +686,6 @@
       if (tr && itemsCache[itemId]) fillRow(tr, itemsCache[itemId]);
     }
   }
-
-  document.getElementById("adminKeyInput").value = getAdminKey();
-  if (getAdminKey()) loadItems();
 </script>
 </body>
 </html>

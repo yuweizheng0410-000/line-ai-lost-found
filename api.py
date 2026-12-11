@@ -148,6 +148,7 @@ async def create_item(
     line_user_id: Optional[str] = Form(None),  # 👉 1. 新增這行：接收從前端傳來的 ID
     student_id: Optional[str] = Form(""), # 👉 新增這行接收學號
     custodian: Optional[str] = Form(""),  # 👉 新增接收保管地點
+    line_display_name: Optional[str] = Form(None),
 ):
     image_bytes = None
     filename = "upload.jpg"
@@ -169,6 +170,7 @@ async def create_item(
             line_user_id=line_user_id,  # 👉 2. 新增這行：把 ID 傳進資料庫
             student_id=student_id, # 👉 新增這行傳給 services
             custodian=custodian,  # 👉 新增：傳遞給 services
+            line_display_name=line_display_name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -293,8 +295,8 @@ def approve_item(item_id: str):
                         f"【新通報資訊】\n"
                         f"地點：{new_item['location']}\n"
                         f"描述：{new_item['description'] or '無'}\n\n"
-                        f"請複製以下編號，回到系統查詢詳情：\n"
-                        f"{new_item['id']}"
+                        f"請複製您當初通報的專屬編號，回到系統查詢配對結果與結案：\n"
+                        f"{match['id']}"
                     )
                     line_bot.send_push_notification(other_user_id, other_msg)
 
@@ -302,3 +304,33 @@ def approve_item(item_id: str):
         print(f"配對或推播失敗: {e}")
 
     return {"message": "審核通過，已公開", "id": item_id, "status": "open"}
+
+@app.get("/auth/status/{line_user_id}")
+def check_user_status(line_user_id: str):
+    """檢查使用者驗證狀態"""
+    return svc.get_user_status(line_user_id)
+
+@app.post("/auth/send-otp")
+async def send_otp(
+    line_user_id: str = Form(...),
+    line_display_name: Optional[str] = Form(""),
+    email: str = Form(...),
+    phone: Optional[str] = Form(""),
+):
+    """發送 OTP 驗證信"""
+    try:
+        svc.send_otp_email(line_user_id, line_display_name, email, phone)
+        return {"message": "驗證碼已寄出，請檢查您的信箱"}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.post("/auth/verify-otp")
+async def verify_otp(
+    line_user_id: str = Form(...),
+    otp_code: str = Form(...),
+):
+    """核對驗證碼"""
+    success = svc.verify_otp_code(line_user_id, otp_code)
+    if not success:
+        raise HTTPException(status_code=400, detail="驗證碼錯誤或已過期")
+    return {"message": "驗證成功"}
